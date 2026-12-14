@@ -255,20 +255,22 @@ async function extractStructuredLines(file: File): Promise<ExtractedPageLines[]>
     const sampleCellBg = (xPt: number, yPdf: number, wPt: number, hPt: number): string | undefined => {
       if (!pageCtx) return undefined;
       try {
-        // Sample 6 points across the cell (top-left, top-right, mid-edges) and pick the dominant/lightest background
-        const cy = Math.max(0, Math.min(Math.floor(vp.height) - 1, Math.floor(vp.height - yPdf - hPt * 0.45)));
-        const ty = Math.max(0, Math.min(Math.floor(vp.height) - 1, Math.floor(vp.height - yPdf - hPt * 0.9)));
+        // Sample strictly inside the cell interior (avoid top/bottom border lines)
+        const midY = Math.max(0, Math.min(Math.floor(vp.height) - 1, Math.floor(vp.height - yPdf - hPt * 0.45)));
+        const lowY = Math.max(0, Math.min(Math.floor(vp.height) - 1, Math.floor(vp.height - yPdf - hPt * 0.25)));
         const xs = [
-          Math.floor(xPt + 2),
-          Math.floor(xPt + Math.max(4, wPt * 0.25)),
-          Math.floor(xPt + Math.max(6, wPt * 0.75)),
-          Math.floor(xPt + Math.max(6, wPt - 3)),
+          Math.floor(xPt + Math.max(4, wPt * 0.2)),
+          Math.floor(xPt + Math.max(6, wPt * 0.5)),
+          Math.floor(xPt + Math.max(8, wPt * 0.8)),
         ].map((vx) => Math.max(0, Math.min(Math.floor(vp.width) - 1, vx)));
 
         const counts = new Map<string, { count: number; lum: number }>();
-        for (const sy of [ty, cy]) {
+        for (const sy of [midY, lowY]) {
           for (const sx of xs) {
             const d = pageCtx.getImageData(sx, sy, 1, 1).data;
+            // Ignore neutral dark/mid-gray pixels from text anti-aliasing or thin borders
+            const isNeutralGray = Math.abs(d[0] - d[1]) < 8 && Math.abs(d[1] - d[2]) < 8 && d[0] < 210;
+            if (isNeutralGray) continue;
             const lum = d[0] * 0.299 + d[1] * 0.587 + d[2] * 0.114;
             const hex = toHex(d[0], d[1], d[2]);
             const cur = counts.get(hex) ?? { count: 0, lum };
@@ -277,7 +279,6 @@ async function extractStructuredLines(file: File): Promise<ExtractedPageLines[]>
           }
         }
 
-        // Prefer the most frequent color; break ties toward higher luminance so dark text pixels never win
         let bestHex = '#ffffff';
         let bestScore = -1;
         for (const [hex, info] of counts.entries()) {
@@ -375,22 +376,31 @@ export async function pdfToWordResult(file: File): Promise<{ blob: Blob; filenam
           continue;
         }
 
-        // Collect contiguous table rows (allow a single-run row in between if it sits inside the table X span)
+        // Collect contiguous table rows (keep going across 1-2 single-run lines if table continues within 45pt)
         const tableRows: ExtractedLine[] = [];
         while (idx < p.lines.length) {
           const cur = p.lines[idx];
           if (isTableRow(cur)) {
             tableRows.push(cur);
             idx++;
-          } else if (
-            tableRows.length > 0 &&
-            cur.runs.length === 1 &&
-            idx + 1 < p.lines.length &&
-            isTableRow(p.lines[idx + 1]) &&
-            Math.abs(tableRows[tableRows.length - 1].y - cur.y) < 30
-          ) {
-            tableRows.push(cur);
-            idx++;
+          } else if (tableRows.length > 0) {
+            // Look ahead up to 3 lines for another table row within 45pt
+            let foundNext = false;
+            for (let ahead = 1; ahead <= 3 && idx + ahead < p.lines.length; ahead++) {
+              if (
+                isTableRow(p.lines[idx + ahead]) &&
+                Math.abs(tableRows[tableRows.length - 1].y - p.lines[idx + ahead].y) < 48
+              ) {
+                foundNext = true;
+                break;
+              }
+            }
+            if (foundNext) {
+              tableRows.push(cur);
+              idx++;
+            } else {
+              break;
+            }
           } else {
             break;
           }
