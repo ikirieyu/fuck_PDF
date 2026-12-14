@@ -27,6 +27,7 @@ import {
 import { memoryManager, triggerBlobDownload } from '../utils/memoryManager';
 import {
   createBatchDownloadZip,
+  inspectExcelWorkbook,
   resetFFmpegEngine,
   runConversionJob,
 } from '../services/converterEngine';
@@ -57,6 +58,7 @@ export const ConverterWorkspace: React.FC<ConverterWorkspaceProps> = ({
   const inputRef = useRef<HTMLInputElement>(null);
   const [jobs, setJobs] = useState<ConversionJob[]>([]);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [excelPreviews, setExcelPreviews] = useState<Record<string, Record<string, string>>>({});
   const [isRunning, setIsRunning] = useState(false);
   const [batchWarning, setBatchWarning] = useState<string | null>(null);
   const [memoryWarning, setMemoryWarning] = useState<MemoryWarning | null>(null);
@@ -70,16 +72,45 @@ export const ConverterWorkspace: React.FC<ConverterWorkspaceProps> = ({
       const cat = detectFileCategory(file);
       if (cat === 'image' || cat === 'video' || cat === 'audio' || cat === 'document') {
         const ext = getExtension(file.name);
+        const isSpreadsheet = ext === 'xlsx' || ext === 'xls' || ext === 'csv';
+        const jobId = crypto.randomUUID();
         validJobs.push({
-          id: crypto.randomUUID(),
+          id: jobId,
           file,
           category: cat,
           inputExt: ext,
           targetFormat: getDefaultTargetFormat(cat, ext),
-          options: { ...DEFAULT_OPTIONS },
+          options: {
+            ...DEFAULT_OPTIONS,
+            paperOrientation: isSpreadsheet ? 'landscape' : DEFAULT_OPTIONS.paperOrientation,
+            excelShowGridlines: true,
+            excelFitToWidth: true,
+          },
           status: 'queued',
           progress: 0,
         });
+
+        if (isSpreadsheet) {
+          void inspectExcelWorkbook(file)
+            .then(({ sheetNames, previewHtmlBySheet }) => {
+              setExcelPreviews((prev) => ({ ...prev, [jobId]: previewHtmlBySheet }));
+              setJobs((prev) =>
+                prev.map((j) =>
+                  j.id === jobId
+                    ? {
+                        ...j,
+                        options: {
+                          ...j.options,
+                          excelSheets: sheetNames,
+                          selectedSheets: sheetNames,
+                        },
+                      }
+                    : j
+                )
+              );
+            })
+            .catch(() => {});
+        }
       } else {
         rejectedNames.push(file.name);
       }
@@ -777,6 +808,135 @@ export const ConverterWorkspace: React.FC<ConverterWorkspaceProps> = ({
                         <option value="landscape">{t('conv.orientLandscape')}</option>
                       </select>
                     </div>
+
+                    {activeJob.options.excelSheets && activeJob.options.excelSheets.length > 0 && (
+                      <div className="space-y-2 border-t border-[var(--border-hairline)] pt-2.5">
+                        <div className="flex items-center justify-between font-mono text-[11px]">
+                          <span className="font-bold text-[var(--ink-primary)]">
+                            Sheet Excel ({(activeJob.options.selectedSheets || []).length}/
+                            {activeJob.options.excelSheets.length})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const all = activeJob.options.excelSheets || [];
+                              const cur = activeJob.options.selectedSheets || [];
+                              updateJob(activeJob.id, (j) => ({
+                                ...j,
+                                status: j.status === 'done' ? 'queued' : j.status,
+                                options: {
+                                  ...j.options,
+                                  selectedSheets: cur.length === all.length ? [all[0]] : all,
+                                },
+                              }));
+                            }}
+                            className="text-[10px] underline"
+                          >
+                            {(activeJob.options.selectedSheets || []).length ===
+                            activeJob.options.excelSheets.length
+                              ? 'Pilih Sheet 1 Saja'
+                              : 'Pilih Semua'}
+                          </button>
+                        </div>
+
+                        <div className="max-h-32 space-y-1 overflow-y-auto border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2">
+                          {activeJob.options.excelSheets.map((sheetName) => {
+                            const checked = (activeJob.options.selectedSheets || []).includes(
+                              sheetName
+                            );
+                            return (
+                              <label
+                                key={sheetName}
+                                className="flex cursor-pointer items-center gap-2 font-mono text-[11px]"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(e) => {
+                                    const cur = activeJob.options.selectedSheets || [];
+                                    const next = e.target.checked
+                                      ? [...cur, sheetName]
+                                      : cur.filter((s) => s !== sheetName);
+                                    if (next.length === 0) return;
+                                    updateJob(activeJob.id, (j) => ({
+                                      ...j,
+                                      status: j.status === 'done' ? 'queued' : j.status,
+                                      options: { ...j.options, selectedSheets: next },
+                                    }));
+                                  }}
+                                  className="accent-[var(--accent-signal)]"
+                                />
+                                <span className="truncate">{sheetName}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+
+                        <div className="space-y-1 pt-1 text-[11px]">
+                          <label className="flex cursor-pointer items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={activeJob.options.excelShowGridlines !== false}
+                              onChange={(e) =>
+                                updateJob(activeJob.id, (j) => ({
+                                  ...j,
+                                  status: j.status === 'done' ? 'queued' : j.status,
+                                  options: { ...j.options, excelShowGridlines: e.target.checked },
+                                }))
+                              }
+                              className="accent-[var(--accent-signal)]"
+                            />
+                            <span>Tampilkan garis tabel (Gridlines)</span>
+                          </label>
+                          <label className="flex cursor-pointer items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={activeJob.options.excelFitToWidth !== false}
+                              onChange={(e) =>
+                                updateJob(activeJob.id, (j) => ({
+                                  ...j,
+                                  status: j.status === 'done' ? 'queued' : j.status,
+                                  options: { ...j.options, excelFitToWidth: e.target.checked },
+                                }))
+                              }
+                              className="accent-[var(--accent-signal)]"
+                            />
+                            <span>Sesuaikan lebar halaman (Fit Width)</span>
+                          </label>
+                        </div>
+
+                        {excelPreviews[activeJob.id] && (
+                          <div className="border-t border-[var(--border-hairline)] pt-2">
+                            <p className="mb-1.5 font-mono text-[10px] font-bold uppercase text-[var(--ink-muted)]">
+                              Pratinjau Output Sheet ({activeJob.options.paperOrientation.toUpperCase()})
+                            </p>
+                            <div className="max-h-56 overflow-auto border border-[var(--border-hairline)] bg-white p-2 text-[10px] text-[#141413]">
+                              {(activeJob.options.selectedSheets || []).map((sName) => (
+                                <div key={sName} className="mb-3">
+                                  <div className="mb-1 font-mono text-[10px] font-bold text-[var(--accent-signal)]">
+                                    [{sName}]
+                                  </div>
+                                  <div
+                                    className={`overflow-x-auto [&_table]:border-collapse [&_table]:text-[10px] ${
+                                      activeJob.options.excelFitToWidth !== false
+                                        ? '[&_table]:w-full'
+                                        : ''
+                                    } ${
+                                      activeJob.options.excelShowGridlines !== false
+                                        ? '[&_td]:border [&_td]:border-[#cbd5e1] [&_th]:border [&_th]:border-[#cbd5e1]'
+                                        : ''
+                                    } [&_td]:px-1.5 [&_td]:py-0.5 [&_th]:bg-[#f1f5f9] [&_th]:px-1.5 [&_th]:py-0.5`}
+                                    dangerouslySetInnerHTML={{
+                                      __html: excelPreviews[activeJob.id][sName] || '',
+                                    }}
+                                  />
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -785,6 +945,13 @@ export const ConverterWorkspace: React.FC<ConverterWorkspaceProps> = ({
                     <p className="mb-2 font-mono text-[11px] font-bold uppercase text-[var(--ink-muted)]">
                       {t('conv.previewTitle')}
                     </p>
+                    {activeJob.category === 'document' && activeJob.targetFormat === 'pdf' && (
+                      <iframe
+                        src={activeJob.outputUrl}
+                        title={activeJob.outputName || 'PDF Preview'}
+                        className="h-72 w-full border border-[var(--border-hairline)] bg-white"
+                      />
+                    )}
                     {activeJob.category === 'image' && (
                       <img
                         src={activeJob.outputUrl}

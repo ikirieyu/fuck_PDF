@@ -396,6 +396,19 @@ function htmlToPlainText(html: string): string {
   return doc.body.textContent?.trim() || '';
 }
 
+export async function inspectExcelWorkbook(file: File): Promise<{
+  sheetNames: string[];
+  previewHtmlBySheet: Record<string, string>;
+}> {
+  const ab = await file.arrayBuffer();
+  const wb = XLSX.read(ab, { type: 'array' });
+  const previewHtmlBySheet: Record<string, string> = {};
+  for (const name of wb.SheetNames) {
+    previewHtmlBySheet[name] = XLSX.utils.sheet_to_html(wb.Sheets[name], { editable: false });
+  }
+  return { sheetNames: wb.SheetNames, previewHtmlBySheet };
+}
+
 async function convertDocument(
   file: File,
   inputExt: string,
@@ -417,7 +430,31 @@ async function convertDocument(
   if (targetFormat === 'pdf' && isOfficeExt && typeof navigator !== 'undefined' && navigator.onLine) {
     try {
       onProgress(30);
-      const { blob } = await runIlovePdfTool('officepdf', [file], undefined, undefined, (p) => {
+      let fileToSend = file;
+
+      // If user selected a subset of Excel sheets, build a filtered workbook first
+      if (
+        (inputExt === 'xlsx' || inputExt === 'xls') &&
+        options.selectedSheets &&
+        options.selectedSheets.length > 0 &&
+        options.excelSheets &&
+        options.selectedSheets.length < options.excelSheets.length
+      ) {
+        const ab = await file.arrayBuffer();
+        const wb = XLSX.read(ab, { type: 'array' });
+        const filteredWb = XLSX.utils.book_new();
+        for (const name of options.selectedSheets) {
+          if (wb.Sheets[name]) {
+            XLSX.utils.book_append_sheet(filteredWb, wb.Sheets[name], name);
+          }
+        }
+        const outArr = XLSX.write(filteredWb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+        fileToSend = new File([outArr], file.name.replace(/\.xls$/i, '.xlsx'), {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        });
+      }
+
+      const { blob } = await runIlovePdfTool('officepdf', [fileToSend], undefined, undefined, (p) => {
         onProgress(Math.min(95, 30 + Math.round(p.pct * 0.65)));
       });
       onProgress(100, 0);
@@ -444,11 +481,19 @@ async function convertDocument(
   } else if (inputExt === 'xlsx' || inputExt === 'xls' || inputExt === 'csv') {
     const ab = await file.arrayBuffer();
     const wb = XLSX.read(ab, { type: 'array' });
-    csvContent = wb.SheetNames.map((name) => XLSX.utils.sheet_to_csv(wb.Sheets[name])).join('\n\n');
-    htmlContent = wb.SheetNames.map((name) => {
-      const tableHtml = XLSX.utils.sheet_to_html(wb.Sheets[name], { editable: false });
-      return `<div class="sheet-block">${wb.SheetNames.length > 1 ? `<h3>${name}</h3>` : ''}${tableHtml}</div>`;
-    }).join('<div style="page-break-after:always"></div>');
+    const targetSheets =
+      options.selectedSheets && options.selectedSheets.length > 0
+        ? options.selectedSheets.filter((n) => wb.Sheets[n])
+        : wb.SheetNames;
+    const sheetsToRender = targetSheets.length > 0 ? targetSheets : wb.SheetNames;
+
+    csvContent = sheetsToRender.map((name) => XLSX.utils.sheet_to_csv(wb.Sheets[name])).join('\n\n');
+    htmlContent = sheetsToRender
+      .map((name) => {
+        const tableHtml = XLSX.utils.sheet_to_html(wb.Sheets[name], { editable: false });
+        return `<div class="sheet-block">${sheetsToRender.length > 1 ? `<h3>${name}</h3>` : ''}${tableHtml}</div>`;
+      })
+      .join('<div style="page-break-after:always"></div>');
     plainText = csvContent;
   } else if (inputExt === 'md' || inputExt === 'markdown') {
     const raw = await file.text();
@@ -500,10 +545,7 @@ async function convertDocument(
 
   // Output PDF via jsPDF rich HTML rendering (preserves tables, headings, formatting)
   const doc = new jsPDF({
-    orientation:
-      inputExt === 'xlsx' || inputExt === 'xls' || inputExt === 'csv'
-        ? 'landscape'
-        : options.paperOrientation,
+    orientation: options.paperOrientation,
     unit: 'pt',
     format: options.paperSize,
   });
@@ -512,6 +554,7 @@ async function convertDocument(
   const pageHeight = doc.internal.pageSize.getHeight();
   const margin = 28;
   const maxWidth = pageWidth - margin * 2;
+  const showGrid = options.excelShowGridlines !== false;
 
   if (htmlContent && typeof document !== 'undefined') {
     const container = document.createElement('div');
@@ -525,8 +568,8 @@ async function convertDocument(
     container.style.fontSize = '10pt';
     container.style.lineHeight = '1.4';
     container.innerHTML = `<style>
-      table{border-collapse:collapse;width:100%;margin-bottom:12px;font-size:8.5pt}
-      th,td{border:1px solid #cbd5e1;padding:4px 6px;text-align:left;vertical-align:top;word-break:break-word}
+      table{border-collapse:collapse;width:${options.excelFitToWidth === false ? 'auto' : '100%'};margin-bottom:12px;font-size:8.5pt}
+      th,td{border:${showGrid ? '1px solid #cbd5e1' : 'none'};padding:4px 6px;text-align:left;vertical-align:top;word-break:break-word}
       tr:first-child td,th{background:#f1f5f9;font-weight:bold}
       h1,h2,h3{margin:8px 0 6px;color:#141413}
       p{margin:0 0 6px}

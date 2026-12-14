@@ -82,6 +82,10 @@ export interface ConverterOptions {
   // Document options
   paperSize: 'a4' | 'letter';
   paperOrientation: 'portrait' | 'landscape';
+  excelSheets?: string[];
+  selectedSheets?: string[];
+  excelShowGridlines?: boolean;
+  excelFitToWidth?: boolean;
 }
 
 export type JobStatus = 'queued' | 'processing' | 'done' | 'error';
