@@ -173,6 +173,7 @@ export const PdfToolsWorkspace: React.FC<PdfToolsWorkspaceProps> = ({
   }, [resetSignal, onActiveToolChange]);
   const [files, setFiles] = useState<File[]>([]);
   const [compareFileB, setCompareFileB] = useState<File | null>(null);
+  const [comparePage, setComparePage] = useState<number>(1);
   const [protectPw, setProtectPw] = useState('');
   const [protectOwnerPw, setProtectOwnerPw] = useState('');
   const [imgFormat, setImgFormat] = useState<'jpg' | 'png'>('jpg');
@@ -265,7 +266,7 @@ export const PdfToolsWorkspace: React.FC<PdfToolsWorkspaceProps> = ({
         setStatusMsg(`${res.filename} (${formatBytes(res.blob.size)})`);
       } else if (activePanel === 'compare') {
         if (!compareFileB) throw new Error('Pilih File PDF B untuk dibandingkan.');
-        const res = await compareTwoPdfs(f, compareFileB, 1);
+        const res = await compareTwoPdfs(f, compareFileB, comparePage);
         setCompareRes(res);
         setStatusMsg(
           res.identical
@@ -566,6 +567,42 @@ export const PdfToolsWorkspace: React.FC<PdfToolsWorkspaceProps> = ({
 
           {compareRes && (
             <div className="mt-5 space-y-4 border-t border-[var(--border-hairline)] pt-4">
+              <div className="flex items-center justify-between font-mono text-xs">
+                <span>
+                  Halaman Pratinjau: <strong>{comparePage}</strong> /{' '}
+                  {Math.max(compareRes.pagesA, compareRes.pagesB)}
+                </span>
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    disabled={busy || comparePage <= 1}
+                    onClick={async () => {
+                      const next = Math.max(1, comparePage - 1);
+                      setComparePage(next);
+                      if (files[0] && compareFileB) {
+                        setCompareRes(await compareTwoPdfs(files[0], compareFileB, next));
+                      }
+                    }}
+                    className="border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1 disabled:opacity-40"
+                  >
+                    ← Prev
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || comparePage >= Math.max(compareRes.pagesA, compareRes.pagesB)}
+                    onClick={async () => {
+                      const next = comparePage + 1;
+                      setComparePage(next);
+                      if (files[0] && compareFileB) {
+                        setCompareRes(await compareTwoPdfs(files[0], compareFileB, next));
+                      }
+                    }}
+                    className="border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1 disabled:opacity-40"
+                  >
+                    Next →
+                  </button>
+                </div>
+              </div>
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div className="border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2">
                   <div className="mb-1 font-mono text-[11px] font-bold">

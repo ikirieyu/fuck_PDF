@@ -193,11 +193,16 @@ export async function imagesToPdfResult(files: File[]): Promise<{ blob: Blob; fi
     const bytes = new Uint8Array(await f.arrayBuffer());
     const lower = f.name.toLowerCase();
     let img;
-    if (lower.endsWith('.png') || f.type === 'image/png') {
-      img = await pdfDoc.embedPng(bytes);
-    } else if (lower.endsWith('.jpg') || lower.endsWith('.jpeg') || f.type === 'image/jpeg') {
-      img = await pdfDoc.embedJpg(bytes);
-    } else {
+    try {
+      if (lower.endsWith('.png') || f.type === 'image/png') {
+        img = await pdfDoc.embedPng(bytes);
+      } else if (lower.endsWith('.jpg') || lower.endsWith('.jpeg') || f.type === 'image/jpeg') {
+        img = await pdfDoc.embedJpg(bytes);
+      }
+    } catch {
+      img = undefined;
+    }
+    if (!img) {
       // Fallback: convert via canvas to PNG
       const url = URL.createObjectURL(f);
       const bmp = await new Promise<HTMLImageElement>((res, rej) => {

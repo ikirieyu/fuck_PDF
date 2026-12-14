@@ -1215,8 +1215,10 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                     onPointerMove={handleStagePointerMove}
                     onPointerUp={handleStagePointerUp}
                     className={`relative inline-block shrink-0 self-start select-none border border-[var(--border-hairline)] bg-white ${
-                      activeTool === 'select' ? 'cursor-default' : 'cursor-crosshair'
-                    }`}
+                      activeTool !== 'select' || (crop.enabled && crop.mode === 'margins')
+                        ? 'touch-none'
+                        : ''
+                    } ${activeTool === 'select' ? 'cursor-default' : 'cursor-crosshair'}`}
                   >
                     <canvas ref={pageCanvasRef} className="block max-w-full" />
 
@@ -1558,6 +1560,27 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
               </div>
 
               <div className="space-y-3 p-3.5 text-xs">
+                {selectedAnn?.type === 'link' && (
+                  <div className="space-y-2 border-b border-[var(--border-hairline)] pb-3">
+                    <label className="block font-mono text-[11px] text-[var(--ink-secondary)]">
+                      Teks Link
+                      <input
+                        type="text"
+                        value={selectedAnn.text || ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setAnnotations((prev) =>
+                            prev.map((a) =>
+                              a.id === selectedAnn.id ? { ...a, text: val, linkUrl: val } : a
+                            )
+                          );
+                        }}
+                        className="mt-1 w-full border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 py-1 font-mono text-xs"
+                      />
+                    </label>
+                  </div>
+                )}
+
                 {(activeTool === 'text' || selectedAnn?.type === 'text') && (
                   <div className="space-y-2.5 border-b border-[var(--border-hairline)] pb-3">
                     <label className="block font-mono text-[11px] text-[var(--ink-secondary)]">

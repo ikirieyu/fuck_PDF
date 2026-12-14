@@ -607,24 +607,42 @@ export const ResiGeneratorPanel: React.FC = () => {
                     PLEASE HANDLE WITH CARE
                   </div>
                   <div className="mx-auto grid max-w-[168px] grid-cols-3 gap-1">
-                    {/* 6 Crisp Handling Icons */}
-                    <div className="flex h-12 items-center justify-center border border-[#111111]">
-                      <span className="text-lg font-black">↑↑</span>
+                    {/* 6 Crisp SVG Handling Icons matching PDF output */}
+                    <div className="flex h-12 items-center justify-center border border-[#111111]" title="This Way Up">
+                      <svg viewBox="0 0 40 40" className="h-8 w-8">
+                        <path d="M13 33V14M13 14L8 19M13 14L18 19M27 33V14M27 14L22 19M27 14L32 19" stroke="#111" strokeWidth="2.8" fill="none" strokeLinecap="round" strokeLinejoin="round"/>
+                      </svg>
                     </div>
-                    <div className="flex h-12 items-center justify-center border border-[#111111]">
-                      <span className="text-[9px] font-bold leading-tight">DO NOT<br/>STEP</span>
+                    <div className="flex h-12 items-center justify-center border border-[#111111]" title="Do Not Step">
+                      <svg viewBox="0 0 40 40" className="h-8 w-8">
+                        <path d="M14 7h9v14l7 4v4H11v-9l3-2V7z" fill="#111"/>
+                        <rect x="7" y="31" width="26" height="3" fill="#111"/>
+                      </svg>
                     </div>
-                    <div className="flex h-12 items-center justify-center border border-[#111111]">
-                      <span className="text-base">🍷</span>
+                    <div className="flex h-12 items-center justify-center border border-[#111111]" title="Fragile">
+                      <svg viewBox="0 0 40 40" className="h-8 w-8">
+                        <path d="M12 7h16c0 9-4 14-8 14s-8-5-8-14z" fill="#111"/>
+                        <rect x="18.5" y="21" width="3" height="10" fill="#111"/>
+                        <rect x="13" y="31" width="14" height="2.5" fill="#111"/>
+                      </svg>
                     </div>
-                    <div className="flex h-12 items-center justify-center border border-[#111111]">
-                      <span className="text-[9px] font-bold leading-tight">NO<br/>HOOK</span>
+                    <div className="flex h-12 items-center justify-center border border-[#111111]" title="No Hook">
+                      <svg viewBox="0 0 40 40" className="h-8 w-8">
+                        <path d="M20 7v11a5 5 0 1 1-5 5" stroke="#111" strokeWidth="2.5" fill="none" strokeLinecap="round"/>
+                        <path d="M8 8l24 24M32 8L8 32" stroke="#111" strokeWidth="2" strokeLinecap="round"/>
+                      </svg>
                     </div>
-                    <div className="flex h-12 items-center justify-center border border-[#111111]">
-                      <span className="text-base">☂</span>
+                    <div className="flex h-12 items-center justify-center border border-[#111111]" title="Keep Dry">
+                      <svg viewBox="0 0 40 40" className="h-8 w-8">
+                        <path d="M7 21a13 13 0 0 1 26 0z" fill="#111"/>
+                        <path d="M20 21v10a3 3 0 0 1-6 0" stroke="#111" strokeWidth="2.5" fill="none" strokeLinecap="round"/>
+                      </svg>
                     </div>
-                    <div className="flex h-12 items-center justify-center border border-[#111111]">
-                      <span className="text-base">📦</span>
+                    <div className="flex h-12 items-center justify-center border border-[#111111]" title="Handle With Care">
+                      <svg viewBox="0 0 40 40" className="h-8 w-8">
+                        <rect x="13" y="9" width="14" height="12" fill="#111"/>
+                        <path d="M8 17v11l9 4M32 17v11l-9 4" stroke="#111" strokeWidth="2.8" fill="none" strokeLinecap="round" strokeLinejoin="round"/>
+                      </svg>
                     </div>
                   </div>
                 </div>

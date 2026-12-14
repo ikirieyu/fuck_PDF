@@ -698,31 +698,10 @@ export async function exportEditedPdf(params: {
   ) {
     const helv = await getFont('Helvetica');
     const outPages = outPdf.getPages();
+    const firstPageSize = outPages[0]?.getSize() ?? { width: 595, height: 842 };
     for (let i = 0; i < outPages.length; i++) {
       const p = outPages[i];
       const { width, height } = p.getSize();
-
-      if (headerFooter?.enabled) {
-        const fs = headerFooter.fontSize || 9;
-        if (headerFooter.headerText.trim()) {
-          p.drawText(headerFooter.headerText.trim(), {
-            x: 28,
-            y: Math.max(20, height - 24),
-            size: fs,
-            font: helv,
-            color: rgb(0.3, 0.3, 0.3),
-          });
-        }
-        if (headerFooter.footerText.trim()) {
-          p.drawText(headerFooter.footerText.trim(), {
-            x: 28,
-            y: 18,
-            size: fs,
-            font: helv,
-            color: rgb(0.3, 0.3, 0.3),
-          });
-        }
-      }
 
       if (crop?.enabled) {
         const cropTargets =
@@ -737,9 +716,8 @@ export async function exportEditedPdf(params: {
             let targetW = 595;
             let targetH = 842;
             if (crop.targetPreset === 'match-first') {
-              const firstSize = outPages[0].getSize();
-              targetW = firstSize.width;
-              targetH = firstSize.height;
+              targetW = firstPageSize.width;
+              targetH = firstPageSize.height;
             } else if (crop.targetPreset === 'a4-landscape') {
               targetW = 842;
               targetH = 595;
@@ -770,13 +748,42 @@ export async function exportEditedPdf(params: {
         }
       }
 
+      // Read final visible box after crop/resize so header/footer, watermark, and page numbers align
+      const box = p.getCropBox();
+      const visX = box.x;
+      const visY = box.y;
+      const visW = box.width;
+      const visH = box.height;
+
+      if (headerFooter?.enabled) {
+        const fs = headerFooter.fontSize || 9;
+        if (headerFooter.headerText.trim()) {
+          p.drawText(headerFooter.headerText.trim(), {
+            x: visX + 28,
+            y: Math.max(visY + 20, visY + visH - 24),
+            size: fs,
+            font: helv,
+            color: rgb(0.3, 0.3, 0.3),
+          });
+        }
+        if (headerFooter.footerText.trim()) {
+          p.drawText(headerFooter.footerText.trim(), {
+            x: visX + 28,
+            y: visY + 18,
+            size: fs,
+            font: helv,
+            color: rgb(0.3, 0.3, 0.3),
+          });
+        }
+      }
+
       if (watermark?.enabled && watermark.text.trim()) {
         const [wr, wg, wb] = hexToRgbTuple(watermark.color || '#C83E2B');
         const fs = watermark.fontSize || 42;
         const textWidth = helv.widthOfTextAtSize(watermark.text, fs);
         p.drawText(watermark.text, {
-          x: Math.max(20, (width - textWidth) / 2),
-          y: height / 2,
+          x: visX + Math.max(20, (visW - textWidth) / 2),
+          y: visY + visH / 2,
           size: fs,
           font: helv,
           color: rgb(wr, wg, wb),
@@ -792,14 +799,14 @@ export async function exportEditedPdf(params: {
             : `${i + 1}`;
         const fs = pageNumbers.fontSize || 10;
         const textWidth = helv.widthOfTextAtSize(label, fs);
-        let x = (width - textWidth) / 2;
-        let y = 20;
+        let x = visX + (visW - textWidth) / 2;
+        let y = visY + 20;
         if (pageNumbers.position === 'bottom-right') {
-          x = Math.max(20, width - textWidth - 28);
-          y = 20;
+          x = visX + Math.max(20, visW - textWidth - 28);
+          y = visY + 20;
         } else if (pageNumbers.position === 'top-right') {
-          x = Math.max(20, width - textWidth - 28);
-          y = Math.max(20, height - 28);
+          x = visX + Math.max(20, visW - textWidth - 28);
+          y = visY + Math.max(20, visH - 28);
         }
         p.drawText(label, {
           x,

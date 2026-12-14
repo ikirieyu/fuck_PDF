@@ -68,4 +68,64 @@ describe('PDF page range parser & archive ZIP roundtrip', () => {
     expect(hasPdfEncryptDictionary(encryptedHeader)).toBe(true);
     expect(hasPdfEncryptDictionary(plainHeader)).toBe(false);
   });
+
+  it('exports edited PDF with uniform-size crop, watermark, and page numbers via pdf-lib', async () => {
+    const { PDFDocument } = await import('pdf-lib');
+    const { exportEditedPdf } = await import('../pdfEditorEngine');
+
+    const src = await PDFDocument.create();
+    src.addPage([400, 600]);
+    src.addPage([800, 1000]);
+    const srcBytes = await src.save();
+
+    const docId = 'doc-test-1';
+    const sourceDocs = new Map([[docId, { id: docId, name: 'test.pdf', bytes: srcBytes }]]);
+    const pages = [
+      { id: 'p1', sourceDocId: docId, sourcePageIndex: 0, rotation: 0 as const, thumbnailUrl: '', width: 400, height: 600 },
+      { id: 'p2', sourceDocId: docId, sourcePageIndex: 1, rotation: 0 as const, thumbnailUrl: '', width: 800, height: 1000 },
+    ];
+
+    const outBlob = await exportEditedPdf({
+      sourceDocs,
+      pdfjsDocs: new Map(),
+      pages,
+      annotations: [],
+      compression: 'none',
+      crop: {
+        enabled: true,
+        scope: 'all',
+        mode: 'uniform-size',
+        topPt: 0,
+        rightPt: 0,
+        bottomPt: 0,
+        leftPt: 0,
+        targetPreset: 'a4-portrait',
+      },
+      watermark: {
+        enabled: true,
+        text: 'DRAFT',
+        opacity: 0.3,
+        fontSize: 36,
+        color: '#C83E2B',
+        diagonal: true,
+      },
+      pageNumbers: {
+        enabled: true,
+        position: 'bottom-center',
+        format: 'page-of-total',
+        fontSize: 10,
+      },
+    });
+
+    const outBuf = await new Promise<ArrayBuffer>((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(fr.result as ArrayBuffer);
+      fr.onerror = () => reject(fr.error);
+      fr.readAsArrayBuffer(outBlob);
+    });
+    const outDoc = await PDFDocument.load(outBuf);
+    expect(outDoc.getPageCount()).toBe(2);
+    expect(outDoc.getPage(0).getSize()).toEqual({ width: 595, height: 842 });
+    expect(outDoc.getPage(1).getSize()).toEqual({ width: 595, height: 842 });
+  });
 });
