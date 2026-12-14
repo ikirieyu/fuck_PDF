@@ -81,6 +81,8 @@ interface StyledRun {
   bold: boolean;
   italic: boolean;
   fontFamily: 'serif' | 'monospace' | 'sans-serif';
+  color?: string;
+  bgColor?: string;
 }
 
 interface ExtractedLine {
@@ -133,6 +135,62 @@ async function extractStructuredLines(file: File): Promise<ExtractedPageLines[]>
     const content = await page.getTextContent();
     const styles = (content.styles || {}) as Record<string, { fontFamily?: string }>;
 
+    // Render page at 1x onto offscreen canvas to sample exact text & background colors
+    let pageCtx: CanvasRenderingContext2D | null = null;
+    if (typeof document !== 'undefined') {
+      try {
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.floor(vp.width));
+        c.height = Math.max(1, Math.floor(vp.height));
+        pageCtx = c.getContext('2d', { willReadFrequently: true });
+        if (pageCtx) {
+          pageCtx.fillStyle = '#ffffff';
+          pageCtx.fillRect(0, 0, c.width, c.height);
+          await page.render({ canvasContext: pageCtx, viewport: vp, canvas: c }).promise;
+        }
+      } catch {
+        pageCtx = null;
+      }
+    }
+
+    const toHex = (r: number, g: number, b: number) =>
+      `#${[r, g, b].map((v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0')).join('')}`;
+
+    const sampleRunColors = (xPt: number, yBasePdf: number, wPt: number, hPt: number) => {
+      if (!pageCtx) return {};
+      try {
+        const sx = Math.max(0, Math.floor(xPt));
+        const sy = Math.max(0, Math.floor(vp.height - yBasePdf - hPt * 0.85));
+        const sw = Math.max(2, Math.min(Math.floor(vp.width) - sx, Math.ceil(wPt)));
+        const sh = Math.max(2, Math.min(Math.floor(vp.height) - sy, Math.ceil(hPt)));
+        const data = pageCtx.getImageData(sx, sy, sw, sh).data;
+        const bgR = data[0];
+        const bgG = data[1];
+        const bgB = data[2];
+        let bestDist = 0;
+        let bestR = 20;
+        let bestG = 20;
+        let bestB = 19;
+        for (let k = 0; k < data.length; k += 4) {
+          const dr = data[k] - bgR;
+          const dg = data[k + 1] - bgG;
+          const db = data[k + 2] - bgB;
+          const d = dr * dr + dg * dg + db * db;
+          if (d > bestDist) {
+            bestDist = d;
+            bestR = data[k];
+            bestG = data[k + 1];
+            bestB = data[k + 2];
+          }
+        }
+        const bgHex = bgR < 245 || bgG < 245 || bgB < 245 ? toHex(bgR, bgG, bgB) : undefined;
+        const color = bestDist > 900 ? toHex(bestR, bestG, bestB) : undefined;
+        return { color, bgColor: bgHex };
+      } catch {
+        return {};
+      }
+    };
+
     // Group text items by rounded Y coordinate (same line)
     const rowMap = new Map<number, StyledRun[]>();
     for (const item of content.items) {
@@ -144,8 +202,9 @@ async function extractStructuredLines(file: File): Promise<ExtractedPageLines[]>
       const h = Math.max(7, Math.round(Math.hypot(item.transform[2], item.transform[3]) || item.height || 10));
       const w = item.width || str.length * h * 0.5;
       const { bold, italic, fontFamily } = detectFontStyle(page, styles, item.fontName);
+      const { color, bgColor } = sampleRunColors(x, item.transform[5], w, h);
       const list = rowMap.get(y) ?? [];
-      list.push({ x, w, str, h, bold, italic, fontFamily });
+      list.push({ x, w, str, h, bold, italic, fontFamily, color, bgColor });
       rowMap.set(y, list);
     }
 
@@ -248,7 +307,9 @@ export async function pdfToWordResult(file: File): Promise<{ blob: Blob; filenam
     let inner = esc(r.str);
     if (r.bold) inner = `<strong>${inner}</strong>`;
     if (r.italic) inner = `<em>${inner}</em>`;
-    return `<span style="font-family:${ff};font-size:${r.h}pt;">${inner}</span>`;
+    const colorCss = r.color ? `color:${r.color};` : '';
+    const bgCss = r.bgColor ? `background-color:${r.bgColor};padding:1px 3px;` : '';
+    return `<span style="font-family:${ff};font-size:${r.h}pt;${colorCss}${bgCss}">${inner}</span>`;
   };
 
   const body = pages

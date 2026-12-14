@@ -922,10 +922,10 @@ export const ConverterWorkspace: React.FC<ConverterWorkspaceProps> = ({
                                         ? '[&_table]:w-full'
                                         : ''
                                     } ${
-                                      activeJob.options.excelShowGridlines !== false
-                                        ? '[&_td]:border [&_td]:border-[#cbd5e1] [&_th]:border [&_th]:border-[#cbd5e1]'
+                                      activeJob.options.excelShowGridlines === false
+                                        ? '[&_td]:border-0'
                                         : ''
-                                    } [&_td]:px-1.5 [&_td]:py-0.5 [&_th]:bg-[#f1f5f9] [&_th]:px-1.5 [&_th]:py-0.5`}
+                                    }`}
                                     dangerouslySetInnerHTML={{
                                       __html: excelPreviews[activeJob.id][sName] || '',
                                     }}

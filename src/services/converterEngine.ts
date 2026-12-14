@@ -396,15 +396,108 @@ function htmlToPlainText(html: string): string {
   return doc.body.textContent?.trim() || '';
 }
 
+function argbToCssHex(rgb?: string): string | null {
+  if (!rgb) return null;
+  const clean = rgb.replace(/^#/, '');
+  if (clean.length === 8) return `#${clean.slice(2)}`;
+  if (clean.length === 6) return `#${clean}`;
+  return null;
+}
+
+function sheetToStyledHtml(sheet: XLSX.WorkSheet, showGridlines = true): string {
+  const ref = sheet['!ref'];
+  if (!ref) return '<table></table>';
+  const range = XLSX.utils.decode_range(ref);
+  const merges = sheet['!merges'] || [];
+  const cols = sheet['!cols'] || [];
+
+  const skipMap = new Set<string>();
+  const spanMap = new Map<string, { rowspan: number; colspan: number }>();
+  for (const m of merges) {
+    spanMap.set(`${m.s.r},${m.s.c}`, {
+      rowspan: m.e.r - m.s.r + 1,
+      colspan: m.e.c - m.s.c + 1,
+    });
+    for (let r = m.s.r; r <= m.e.r; r++) {
+      for (let c = m.s.c; c <= m.e.c; c++) {
+        if (r !== m.s.r || c !== m.s.c) skipMap.add(`${r},${c}`);
+      }
+    }
+  }
+
+  const esc = (s: string) =>
+    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+  const rowsHtml: string[] = [];
+  const maxRows = Math.min(range.e.r, range.s.r + 500);
+  const maxCols = Math.min(range.e.c, range.s.c + 40);
+
+  for (let r = range.s.r; r <= maxRows; r++) {
+    const cellsHtml: string[] = [];
+    for (let c = range.s.c; c <= maxCols; c++) {
+      const key = `${r},${c}`;
+      if (skipMap.has(key)) continue;
+
+      const addr = XLSX.utils.encode_cell({ r, c });
+      const cell = sheet[addr] as
+        | (XLSX.CellObject & {
+            s?: {
+              fgColor?: { rgb?: string };
+              fill?: { fgColor?: { rgb?: string }; bgColor?: { rgb?: string } };
+              font?: { bold?: boolean; italic?: boolean; sz?: number; color?: { rgb?: string } };
+              alignment?: { horizontal?: string; vertical?: string };
+              border?: Record<string, { style?: string; color?: { rgb?: string } }>;
+            };
+          })
+        | undefined;
+
+      const text = cell ? XLSX.utils.format_cell(cell) : '';
+      const s = cell?.s;
+      const styles: string[] = [];
+
+      const bgHex = argbToCssHex(s?.fill?.fgColor?.rgb || s?.fgColor?.rgb);
+      if (bgHex && bgHex.toLowerCase() !== '#000000') {
+        styles.push(`background-color:${bgHex}`);
+      }
+      const fgHex = argbToCssHex(s?.font?.color?.rgb);
+      if (fgHex) styles.push(`color:${fgHex}`);
+      if (s?.font?.bold) styles.push('font-weight:bold');
+      if (s?.font?.italic) styles.push('font-style:italic');
+      if (s?.font?.sz) styles.push(`font-size:${s.font.sz}pt`);
+      if (s?.alignment?.horizontal) styles.push(`text-align:${s.alignment.horizontal}`);
+      if (s?.alignment?.vertical) styles.push(`vertical-align:${s.alignment.vertical}`);
+      if (showGridlines) {
+        styles.push('border:1px solid #d1d5db');
+      } else if (s?.border) {
+        styles.push('border:1px solid #9ca3af');
+      }
+      const colInfo = cols[c] as { wpx?: number; wch?: number } | undefined;
+      if (colInfo?.wpx) styles.push(`min-width:${Math.min(260, colInfo.wpx)}px`);
+      else if (colInfo?.wch) styles.push(`min-width:${Math.min(260, colInfo.wch * 7)}px`);
+      styles.push('padding:4px 6px');
+
+      const span = spanMap.get(key);
+      const spanAttrs = span
+        ? `${span.rowspan > 1 ? ` rowspan="${span.rowspan}"` : ''}${span.colspan > 1 ? ` colspan="${span.colspan}"` : ''}`
+        : '';
+
+      cellsHtml.push(`<td${spanAttrs} style="${styles.join(';')}">${esc(text)}</td>`);
+    }
+    rowsHtml.push(`<tr>${cellsHtml.join('')}</tr>`);
+  }
+
+  return `<table style="border-collapse:collapse;">${rowsHtml.join('')}</table>`;
+}
+
 export async function inspectExcelWorkbook(file: File): Promise<{
   sheetNames: string[];
   previewHtmlBySheet: Record<string, string>;
 }> {
   const ab = await file.arrayBuffer();
-  const wb = XLSX.read(ab, { type: 'array' });
+  const wb = XLSX.read(ab, { type: 'array', cellStyles: true, cellNF: true, cellDates: true });
   const previewHtmlBySheet: Record<string, string> = {};
   for (const name of wb.SheetNames) {
-    previewHtmlBySheet[name] = XLSX.utils.sheet_to_html(wb.Sheets[name], { editable: false });
+    previewHtmlBySheet[name] = sheetToStyledHtml(wb.Sheets[name], true);
   }
   return { sheetNames: wb.SheetNames, previewHtmlBySheet };
 }
@@ -480,7 +573,7 @@ async function convertDocument(
     plainText = htmlToPlainText(htmlContent);
   } else if (inputExt === 'xlsx' || inputExt === 'xls' || inputExt === 'csv') {
     const ab = await file.arrayBuffer();
-    const wb = XLSX.read(ab, { type: 'array' });
+    const wb = XLSX.read(ab, { type: 'array', cellStyles: true, cellNF: true, cellDates: true });
     const targetSheets =
       options.selectedSheets && options.selectedSheets.length > 0
         ? options.selectedSheets.filter((n) => wb.Sheets[n])
@@ -490,7 +583,7 @@ async function convertDocument(
     csvContent = sheetsToRender.map((name) => XLSX.utils.sheet_to_csv(wb.Sheets[name])).join('\n\n');
     htmlContent = sheetsToRender
       .map((name) => {
-        const tableHtml = XLSX.utils.sheet_to_html(wb.Sheets[name], { editable: false });
+        const tableHtml = sheetToStyledHtml(wb.Sheets[name], options.excelShowGridlines !== false);
         return `<div class="sheet-block">${sheetsToRender.length > 1 ? `<h3>${name}</h3>` : ''}${tableHtml}</div>`;
       })
       .join('<div style="page-break-after:always"></div>');
@@ -554,7 +647,6 @@ async function convertDocument(
   const pageHeight = doc.internal.pageSize.getHeight();
   const margin = 28;
   const maxWidth = pageWidth - margin * 2;
-  const showGrid = options.excelShowGridlines !== false;
 
   if (htmlContent && typeof document !== 'undefined') {
     const container = document.createElement('div');
@@ -569,8 +661,7 @@ async function convertDocument(
     container.style.lineHeight = '1.4';
     container.innerHTML = `<style>
       table{border-collapse:collapse;width:${options.excelFitToWidth === false ? 'auto' : '100%'};margin-bottom:12px;font-size:8.5pt}
-      th,td{border:${showGrid ? '1px solid #cbd5e1' : 'none'};padding:4px 6px;text-align:left;vertical-align:top;word-break:break-word}
-      tr:first-child td,th{background:#f1f5f9;font-weight:bold}
+      th,td{vertical-align:top;word-break:break-word}
       h1,h2,h3{margin:8px 0 6px;color:#141413}
       p{margin:0 0 6px}
       ul,ol{margin:0 0 8px 18px}
