@@ -73,9 +73,53 @@ export async function pdfToImagesResult(
   };
 }
 
+interface StyledRun {
+  x: number;
+  w: number;
+  str: string;
+  h: number;
+  bold: boolean;
+  italic: boolean;
+  fontFamily: 'serif' | 'monospace' | 'sans-serif';
+}
+
+interface ExtractedLine {
+  text: string;
+  maxHeight: number;
+  runs: StyledRun[];
+  align: 'left' | 'center' | 'right';
+}
+
 interface ExtractedPageLines {
   pageNum: number;
-  lines: { text: string; maxHeight: number }[];
+  pageWidth: number;
+  lines: ExtractedLine[];
+}
+
+function detectFontStyle(
+  page: pdfjsLib.PDFPageProxy,
+  styles: Record<string, { fontFamily?: string }>,
+  fontName?: string
+): { bold: boolean; italic: boolean; fontFamily: 'serif' | 'monospace' | 'sans-serif' } {
+  let rawName = fontName || '';
+  try {
+    if (fontName && page.commonObjs.has(fontName)) {
+      const obj = page.commonObjs.get(fontName) as { name?: string } | undefined;
+      if (obj?.name) rawName += ' ' + obj.name;
+    }
+  } catch {
+    // ignore
+  }
+  const styleFamily = (fontName && styles[fontName]?.fontFamily) || '';
+  const combined = `${rawName} ${styleFamily}`;
+  const bold = /bold|black|heavy|semibold|demibold|demi|medi/i.test(combined);
+  const italic = /italic|oblique|slant/i.test(combined);
+  const fontFamily: 'serif' | 'monospace' | 'sans-serif' = /mono|courier|consolas/i.test(combined)
+    ? 'monospace'
+    : /serif|times|georgia|garamond/i.test(combined) && !/sans/i.test(combined)
+      ? 'serif'
+      : 'sans-serif';
+  return { bold, italic, fontFamily };
 }
 
 async function extractStructuredLines(file: File): Promise<ExtractedPageLines[]> {
@@ -85,30 +129,68 @@ async function extractStructuredLines(file: File): Promise<ExtractedPageLines[]>
 
   for (let i = 1; i <= doc.numPages; i++) {
     const page = await doc.getPage(i);
+    const vp = page.getViewport({ scale: 1 });
     const content = await page.getTextContent();
+    const styles = (content.styles || {}) as Record<string, { fontFamily?: string }>;
+
     // Group text items by rounded Y coordinate (same line)
-    const rowMap = new Map<number, { x: number; str: string; h: number }[]>();
+    const rowMap = new Map<number, StyledRun[]>();
     for (const item of content.items) {
       if (!('str' in item)) continue;
       const str = item.str;
       if (!str.trim()) continue;
       const y = Math.round(item.transform[5] / 3) * 3;
       const x = item.transform[4];
-      const h = item.height || 10;
+      const h = Math.max(7, Math.round(Math.hypot(item.transform[2], item.transform[3]) || item.height || 10));
+      const w = item.width || str.length * h * 0.5;
+      const { bold, italic, fontFamily } = detectFontStyle(page, styles, item.fontName);
       const list = rowMap.get(y) ?? [];
-      list.push({ x, str, h });
+      list.push({ x, w, str, h, bold, italic, fontFamily });
       rowMap.set(y, list);
     }
 
     const sortedYs = Array.from(rowMap.keys()).sort((a, b) => b - a);
-    const lines = sortedYs.map((y) => {
+    const lines: ExtractedLine[] = sortedYs.map((y) => {
       const items = rowMap.get(y)!.sort((a, b) => a.x - b.x);
-      const text = items.map((it) => it.str).join(' ').replace(/\s+/g, ' ').trim();
-      const maxHeight = Math.max(...items.map((it) => it.h));
-      return { text, maxHeight };
+      // Merge consecutive runs with identical style and small horizontal gap
+      const merged: StyledRun[] = [];
+      for (const it of items) {
+        const prev = merged[merged.length - 1];
+        const gap = prev ? it.x - (prev.x + prev.w) : 999;
+        if (
+          prev &&
+          prev.bold === it.bold &&
+          prev.italic === it.italic &&
+          prev.fontFamily === it.fontFamily &&
+          Math.abs(prev.h - it.h) <= 1 &&
+          gap >= -4 &&
+          gap <= 14
+        ) {
+          prev.str = gap > 2 ? `${prev.str} ${it.str}` : `${prev.str}${it.str}`;
+          prev.w = Math.max(prev.w, it.x + it.w - prev.x);
+        } else {
+          merged.push({ ...it });
+        }
+      }
+
+      const text = merged.map((it) => it.str).join(' ').replace(/\s+/g, ' ').trim();
+      const maxHeight = Math.max(...merged.map((it) => it.h));
+      const firstX = merged[0]?.x ?? 0;
+      const lastEnd = merged[merged.length - 1]
+        ? merged[merged.length - 1].x + merged[merged.length - 1].w
+        : firstX;
+      const mid = (firstX + lastEnd) / 2;
+      let align: 'left' | 'center' | 'right' = 'left';
+      if (firstX > vp.width * 0.18 && Math.abs(mid - vp.width / 2) < vp.width * 0.09) {
+        align = 'center';
+      } else if (firstX > vp.width * 0.58 && lastEnd > vp.width * 0.78) {
+        align = 'right';
+      }
+
+      return { text, maxHeight, runs: merged, align };
     });
 
-    pages.push({ pageNum: i, lines });
+    pages.push({ pageNum: i, pageWidth: vp.width, lines });
   }
 
   await doc.cleanup().catch(() => {});
@@ -123,12 +205,23 @@ export async function pdfToMarkdownResult(file: File): Promise<{ blob: Blob; fil
   for (const p of pages) {
     parts.push(`\n<!-- Page ${p.pageNum} -->\n`);
     for (const line of p.lines) {
+      const formatted = line.runs
+        .map((r) => {
+          let t = r.str.trim();
+          if (!t) return '';
+          if (r.bold && r.italic) t = `***${t}***`;
+          else if (r.bold) t = `**${t}**`;
+          else if (r.italic) t = `*${t}*`;
+          return t;
+        })
+        .filter(Boolean)
+        .join(' ');
       if (line.maxHeight >= 18) {
         parts.push(`## ${line.text}`);
       } else if (line.maxHeight >= 14) {
         parts.push(`### ${line.text}`);
       } else {
-        parts.push(line.text);
+        parts.push(formatted || line.text);
       }
     }
   }
@@ -145,20 +238,55 @@ export async function pdfToWordResult(file: File): Promise<{ blob: Blob; filenam
   const esc = (s: string) =>
     s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
+  const renderRun = (r: StyledRun) => {
+    const ff =
+      r.fontFamily === 'serif'
+        ? "'Times New Roman', serif"
+        : r.fontFamily === 'monospace'
+          ? "'Courier New', monospace"
+          : 'Calibri, Arial, sans-serif';
+    let inner = esc(r.str);
+    if (r.bold) inner = `<strong>${inner}</strong>`;
+    if (r.italic) inner = `<em>${inner}</em>`;
+    return `<span style="font-family:${ff};font-size:${r.h}pt;">${inner}</span>`;
+  };
+
   const body = pages
-    .map((p) => {
+    .map((p, pageIdx) => {
       const paras = p.lines
-        .map((l) =>
-          l.maxHeight >= 16
-            ? `<h2>${esc(l.text)}</h2>`
-            : `<p>${esc(l.text)}</p>`
-        )
+        .map((l) => {
+          // If line has wide horizontal gaps between runs (> 26pt), render as a clean multi-column table row
+          const hasColumns = l.runs.some(
+            (r, idx) => idx > 0 && r.x - (l.runs[idx - 1].x + l.runs[idx - 1].w) > 26
+          );
+          if (hasColumns) {
+            const cells = l.runs
+              .map((r) => `<td style="border:none;padding:2px 8px 2px 0;vertical-align:top;">${renderRun(r)}</td>`)
+              .join('');
+            return `<table style="width:100%;border-collapse:collapse;margin:0 0 3pt 0;"><tr>${cells}</tr></table>`;
+          }
+          const content = l.runs.map(renderRun).join(' ');
+          return `<p style="margin:0 0 4pt 0;text-align:${l.align};line-height:1.35;">${content}</p>`;
+        })
         .join('\n');
-      return `<section>${paras}</section><hr/>`;
+      const br = pageIdx > 0 ? '<br clear="all" style="page-break-before:always;" />' : '';
+      return `${br}<div class="pdf-page">${paras}</div>`;
     })
     .join('\n');
 
-  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(baseName)}</title></head><body>${body}</body></html>`;
+  const html = `<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+<meta charset="utf-8">
+<title>${esc(baseName)}</title>
+<style>
+  @page { size: A4; margin: 2cm; }
+  body { font-family: Calibri, Arial, sans-serif; color: #141413; line-height: 1.35; }
+</style>
+</head>
+<body>${body}</body>
+</html>`;
+
   return {
     blob: new Blob([html], { type: 'application/msword;charset=utf-8' }),
     filename: `${baseName}.doc`,
