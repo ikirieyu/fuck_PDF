@@ -309,12 +309,21 @@ const AppShell: React.FC = () => {
       {toastMessage && (
         <div
           role="status"
-          className="fixed right-4 bottom-4 z-50 flex items-center gap-2 border border-[var(--border-strong)] bg-[var(--ink-primary)] px-3.5 py-2.5 text-xs font-medium text-white"
+          className="fixed right-4 bottom-16 z-50 flex items-center gap-2 border border-[var(--border-strong)] bg-[var(--ink-primary)] px-3.5 py-2.5 text-xs font-medium text-white"
         >
           <CheckCircle2 className="h-4 w-4 text-[#5CE097]" />
           <span>{toastMessage}</span>
         </div>
       )}
+
+      <a
+        href="https://sociabuzz.com/ikirieyu"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="fixed right-5 bottom-5 z-40 inline-flex items-center gap-2 rounded-full border border-[#111111]/20 bg-[#f1c232] px-4 py-2.5 text-sm font-bold text-[#000000] shadow-md transition-transform hover:scale-105"
+      >
+        <span>Beri Dukungan</span>
+      </a>
     </div>
   );
 };
