@@ -3,6 +3,7 @@ import { fetchFile } from '@ffmpeg/util';
 import pica from 'pica';
 import * as mammoth from 'mammoth';
 import * as XLSX from 'xlsx';
+import { runIlovePdfTool } from './ilovePdfService';
 import { marked } from 'marked';
 import TurndownService from 'turndown';
 import { jsPDF } from 'jspdf';
@@ -402,7 +403,35 @@ async function convertDocument(
   options: ConverterOptions,
   onProgress: ProgressCb
 ): Promise<Blob> {
-  onProgress(20);
+  onProgress(15);
+
+  const isOfficeExt =
+    inputExt === 'xlsx' ||
+    inputExt === 'xls' ||
+    inputExt === 'docx' ||
+    inputExt === 'doc' ||
+    inputExt === 'pptx' ||
+    inputExt === 'ppt';
+
+  // For Office -> PDF: use native Cloud Office renderer first so layout matches Excel/Word/PPT 1:1
+  if (targetFormat === 'pdf' && isOfficeExt && typeof navigator !== 'undefined' && navigator.onLine) {
+    try {
+      onProgress(30);
+      const { blob } = await runIlovePdfTool('officepdf', [file], undefined, undefined, (p) => {
+        onProgress(Math.min(95, 30 + Math.round(p.pct * 0.65)));
+      });
+      onProgress(100, 0);
+      return blob;
+    } catch {
+      // Fall through to local HTML-table / styled document PDF renderer
+      if (inputExt === 'doc' || inputExt === 'ppt' || inputExt === 'pptx') {
+        throw new Error(
+          `Konversi .${inputExt} ke PDF membutuhkan koneksi ke Cloud Engine (atau simpan sebagai .docx/.xlsx terlebih dahulu).`
+        );
+      }
+    }
+  }
+
   let plainText = '';
   let htmlContent = '';
   let csvContent = '';
@@ -412,13 +441,14 @@ async function convertDocument(
     const res = await mammoth.convertToHtml({ arrayBuffer: ab });
     htmlContent = res.value;
     plainText = htmlToPlainText(htmlContent);
-  } else if (inputExt === 'xlsx' || inputExt === 'csv') {
+  } else if (inputExt === 'xlsx' || inputExt === 'xls' || inputExt === 'csv') {
     const ab = await file.arrayBuffer();
     const wb = XLSX.read(ab, { type: 'array' });
-    const firstSheetName = wb.SheetNames[0];
-    const sheet = wb.Sheets[firstSheetName];
-    csvContent = XLSX.utils.sheet_to_csv(sheet);
-    htmlContent = XLSX.utils.sheet_to_html(sheet);
+    csvContent = wb.SheetNames.map((name) => XLSX.utils.sheet_to_csv(wb.Sheets[name])).join('\n\n');
+    htmlContent = wb.SheetNames.map((name) => {
+      const tableHtml = XLSX.utils.sheet_to_html(wb.Sheets[name], { editable: false });
+      return `<div class="sheet-block">${wb.SheetNames.length > 1 ? `<h3>${name}</h3>` : ''}${tableHtml}</div>`;
+    }).join('<div style="page-break-after:always"></div>');
     plainText = csvContent;
   } else if (inputExt === 'md' || inputExt === 'markdown') {
     const raw = await file.text();
@@ -468,19 +498,59 @@ async function convertDocument(
     return new Blob([csv], { type: 'text/csv;charset=utf-8' });
   }
 
-  // Output PDF via jsPDF
+  // Output PDF via jsPDF rich HTML rendering (preserves tables, headings, formatting)
   const doc = new jsPDF({
-    orientation: options.paperOrientation,
+    orientation:
+      inputExt === 'xlsx' || inputExt === 'xls' || inputExt === 'csv'
+        ? 'landscape'
+        : options.paperOrientation,
     unit: 'pt',
     format: options.paperSize,
   });
 
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const margin = 44;
+  const margin = 28;
   const maxWidth = pageWidth - margin * 2;
-  const lineHeight = 15;
 
+  if (htmlContent && typeof document !== 'undefined') {
+    const container = document.createElement('div');
+    container.style.position = 'fixed';
+    container.style.left = '-99999px';
+    container.style.top = '0';
+    container.style.width = `${Math.round(maxWidth)}px`;
+    container.style.backgroundColor = '#ffffff';
+    container.style.color = '#141413';
+    container.style.fontFamily = 'Arial, Helvetica, sans-serif';
+    container.style.fontSize = '10pt';
+    container.style.lineHeight = '1.4';
+    container.innerHTML = `<style>
+      table{border-collapse:collapse;width:100%;margin-bottom:12px;font-size:8.5pt}
+      th,td{border:1px solid #cbd5e1;padding:4px 6px;text-align:left;vertical-align:top;word-break:break-word}
+      tr:first-child td,th{background:#f1f5f9;font-weight:bold}
+      h1,h2,h3{margin:8px 0 6px;color:#141413}
+      p{margin:0 0 6px}
+      ul,ol{margin:0 0 8px 18px}
+    </style>${htmlContent}`;
+    document.body.appendChild(container);
+    try {
+      await doc.html(container, {
+        x: margin,
+        y: margin,
+        width: maxWidth,
+        windowWidth: Math.round(maxWidth * 1.25),
+        autoPaging: 'text',
+      });
+      onProgress(100, 0);
+      return doc.output('blob');
+    } catch {
+      // Fall back to plain-text jsPDF if HTML canvas fails
+    } finally {
+      container.remove();
+    }
+  }
+
+  const lineHeight = 15;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(10.5);
 

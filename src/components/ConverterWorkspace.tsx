@@ -198,7 +198,7 @@ export const ConverterWorkspace: React.FC<ConverterWorkspaceProps> = ({
         ref={inputRef}
         type="file"
         multiple
-        accept="image/*,video/*,audio/*,.heic,.heif,.mkv,.avi,.flac,.docx,.txt,.md,.markdown,.html,.htm,.csv,.xlsx"
+        accept="image/*,video/*,audio/*,.heic,.heif,.mkv,.avi,.flac,.docx,.doc,.txt,.md,.markdown,.html,.htm,.csv,.xlsx,.xls,.ppt,.pptx"
         className="sr-only"
         onChange={(e) => {
           if (e.target.files?.length) enqueueFiles(Array.from(e.target.files));

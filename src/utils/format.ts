@@ -8,7 +8,20 @@ import type {
 const IMAGE_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp', 'avif', 'heic', 'heif', 'svg', 'bmp']);
 const VIDEO_EXTS = new Set(['mp4', 'mkv', 'webm', 'mov', 'avi']);
 const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac']);
-const DOC_EXTS = new Set(['docx', 'txt', 'md', 'markdown', 'html', 'htm', 'csv', 'xlsx']);
+const DOC_EXTS = new Set([
+  'docx',
+  'doc',
+  'txt',
+  'md',
+  'markdown',
+  'html',
+  'htm',
+  'csv',
+  'xlsx',
+  'xls',
+  'ppt',
+  'pptx',
+]);
 const ARCHIVE_EXTS = new Set(['zip', 'rar', '7z']);
 
 export function getExtension(filename: string): string {
