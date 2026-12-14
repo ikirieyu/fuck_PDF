@@ -200,7 +200,7 @@ async function extractStructuredLines(file: File): Promise<ExtractedPageLines[]>
       if (!('str' in item)) continue;
       const str = item.str;
       if (!str.trim()) continue;
-      const y = Math.round(item.transform[5] / 3) * 3;
+      const y = Math.round(item.transform[5] / 5) * 5;
       const x = item.transform[4];
       const h = Math.max(7, Math.round(Math.hypot(item.transform[2], item.transform[3]) || item.height || 10));
       const w = item.width || str.length * h * 0.5;
@@ -255,20 +255,39 @@ async function extractStructuredLines(file: File): Promise<ExtractedPageLines[]>
     const sampleCellBg = (xPt: number, yPdf: number, wPt: number, hPt: number): string | undefined => {
       if (!pageCtx) return undefined;
       try {
-        // Sample near top-left corner of cell (away from centered/right-aligned text)
-        const sx = Math.max(0, Math.min(Math.floor(vp.width) - 2, Math.floor(xPt + 3)));
-        const sy = Math.max(0, Math.min(Math.floor(vp.height) - 2, Math.floor(vp.height - yPdf - hPt * 0.5)));
-        const d = pageCtx.getImageData(sx, sy, 2, 2).data;
-        if (d[0] < 248 || d[1] < 248 || d[2] < 248) {
-          return toHex(d[0], d[1], d[2]);
+        // Sample 6 points across the cell (top-left, top-right, mid-edges) and pick the dominant/lightest background
+        const cy = Math.max(0, Math.min(Math.floor(vp.height) - 1, Math.floor(vp.height - yPdf - hPt * 0.45)));
+        const ty = Math.max(0, Math.min(Math.floor(vp.height) - 1, Math.floor(vp.height - yPdf - hPt * 0.9)));
+        const xs = [
+          Math.floor(xPt + 2),
+          Math.floor(xPt + Math.max(4, wPt * 0.25)),
+          Math.floor(xPt + Math.max(6, wPt * 0.75)),
+          Math.floor(xPt + Math.max(6, wPt - 3)),
+        ].map((vx) => Math.max(0, Math.min(Math.floor(vp.width) - 1, vx)));
+
+        const counts = new Map<string, { count: number; lum: number }>();
+        for (const sy of [ty, cy]) {
+          for (const sx of xs) {
+            const d = pageCtx.getImageData(sx, sy, 1, 1).data;
+            const lum = d[0] * 0.299 + d[1] * 0.587 + d[2] * 0.114;
+            const hex = toHex(d[0], d[1], d[2]);
+            const cur = counts.get(hex) ?? { count: 0, lum };
+            cur.count += 1;
+            counts.set(hex, cur);
+          }
         }
-        // Fallback sample near right edge of cell
-        const sx2 = Math.max(0, Math.min(Math.floor(vp.width) - 2, Math.floor(xPt + Math.max(4, wPt - 4))));
-        const d2 = pageCtx.getImageData(sx2, sy, 2, 2).data;
-        if (d2[0] < 248 || d2[1] < 248 || d2[2] < 248) {
-          return toHex(d2[0], d2[1], d2[2]);
+
+        // Prefer the most frequent color; break ties toward higher luminance so dark text pixels never win
+        let bestHex = '#ffffff';
+        let bestScore = -1;
+        for (const [hex, info] of counts.entries()) {
+          const score = info.count * 1000 + info.lum;
+          if (score > bestScore) {
+            bestScore = score;
+            bestHex = hex;
+          }
         }
-        return undefined;
+        return bestHex === '#ffffff' ? undefined : bestHex;
       } catch {
         return undefined;
       }
@@ -377,13 +396,13 @@ export async function pdfToWordResult(file: File): Promise<{ blob: Blob; filenam
           }
         }
 
-        // Cluster global column X positions across all rows in this table
+        // Cluster global column X positions across all rows in this table (34pt tolerance prevents right-aligned numbers splitting from headers)
         const allStarts = tableRows
           .flatMap((r) => r.runs.map((run) => run.x))
           .sort((a, b) => a - b);
         const colStarts: number[] = [];
         for (const sx of allStarts) {
-          if (colStarts.length === 0 || sx - colStarts[colStarts.length - 1] > 24) {
+          if (colStarts.length === 0 || sx - colStarts[colStarts.length - 1] > 34) {
             colStarts.push(sx);
           }
         }
