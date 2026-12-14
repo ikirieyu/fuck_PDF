@@ -83,7 +83,7 @@ const AppShell: React.FC = () => {
           return;
         }
         const res = await inspectAndOpenPdf(bytes);
-        await res.docProxy?.cleanup().catch(() => {});
+        await res.docProxy?.cleanup().catch(() => { });
         // Not encrypted: open in Editor, also keep reference for Unlocker
         setEditorFile(first);
         setUnlockerFile(first);
@@ -320,7 +320,7 @@ const AppShell: React.FC = () => {
         href="https://sociabuzz.com/ikirieyu"
         target="_blank"
         rel="noopener noreferrer"
-        className="fixed right-5 bottom-5 z-40 inline-flex items-center gap-2 rounded-full border border-[#111111]/20 bg-[#b10c0c] px-4 py-2.5 text-sm font-bold text-[#000000] shadow-md transition-transform hover:scale-105"
+        className="fixed right-5 bottom-5 z-40 inline-flex items-center gap-2 rounded-full border border-[#111111]/20 bg-[#b10c0c] px-4 py-2.5 text-sm font-bold text-[#111111] shadow-md transition-transform hover:scale-105"
       >
         <span>Beri Dukungan</span>
       </a>
