@@ -86,6 +86,7 @@ interface StyledRun {
 }
 
 interface ExtractedLine {
+  y: number;
   text: string;
   maxHeight: number;
   runs: StyledRun[];
@@ -95,7 +96,9 @@ interface ExtractedLine {
 interface ExtractedPageLines {
   pageNum: number;
   pageWidth: number;
+  pageHeight: number;
   lines: ExtractedLine[];
+  sampleCellBg?: (xPt: number, yPdf: number, wPt: number, hPt: number) => string | undefined;
 }
 
 function detectFontStyle(
@@ -246,10 +249,32 @@ async function extractStructuredLines(file: File): Promise<ExtractedPageLines[]>
         align = 'right';
       }
 
-      return { text, maxHeight, runs: merged, align };
+      return { y, text, maxHeight, runs: merged, align };
     });
 
-    pages.push({ pageNum: i, pageWidth: vp.width, lines });
+    const sampleCellBg = (xPt: number, yPdf: number, wPt: number, hPt: number): string | undefined => {
+      if (!pageCtx) return undefined;
+      try {
+        // Sample near top-left corner of cell (away from centered/right-aligned text)
+        const sx = Math.max(0, Math.min(Math.floor(vp.width) - 2, Math.floor(xPt + 3)));
+        const sy = Math.max(0, Math.min(Math.floor(vp.height) - 2, Math.floor(vp.height - yPdf - hPt * 0.5)));
+        const d = pageCtx.getImageData(sx, sy, 2, 2).data;
+        if (d[0] < 248 || d[1] < 248 || d[2] < 248) {
+          return toHex(d[0], d[1], d[2]);
+        }
+        // Fallback sample near right edge of cell
+        const sx2 = Math.max(0, Math.min(Math.floor(vp.width) - 2, Math.floor(xPt + Math.max(4, wPt - 4))));
+        const d2 = pageCtx.getImageData(sx2, sy, 2, 2).data;
+        if (d2[0] < 248 || d2[1] < 248 || d2[2] < 248) {
+          return toHex(d2[0], d2[1], d2[2]);
+        }
+        return undefined;
+      } catch {
+        return undefined;
+      }
+    };
+
+    pages.push({ pageNum: i, pageWidth: vp.width, pageHeight: vp.height, lines, sampleCellBg });
   }
 
   await doc.cleanup().catch(() => {});
@@ -297,7 +322,7 @@ export async function pdfToWordResult(file: File): Promise<{ blob: Blob; filenam
   const esc = (s: string) =>
     s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-  const renderRun = (r: StyledRun) => {
+  const renderRun = (r: StyledRun, inTableCell = false) => {
     const ff =
       r.fontFamily === 'serif'
         ? "'Times New Roman', serif"
@@ -308,30 +333,122 @@ export async function pdfToWordResult(file: File): Promise<{ blob: Blob; filenam
     if (r.bold) inner = `<strong>${inner}</strong>`;
     if (r.italic) inner = `<em>${inner}</em>`;
     const colorCss = r.color ? `color:${r.color};` : '';
-    const bgCss = r.bgColor ? `background-color:${r.bgColor};padding:1px 3px;` : '';
+    const bgCss = !inTableCell && r.bgColor ? `background-color:${r.bgColor};padding:1px 3px;` : '';
     return `<span style="font-family:${ff};font-size:${r.h}pt;${colorCss}${bgCss}">${inner}</span>`;
   };
 
   const body = pages
     .map((p, pageIdx) => {
-      const paras = p.lines
-        .map((l) => {
-          // If line has wide horizontal gaps between runs (> 26pt), render as a clean multi-column table row
-          const hasColumns = l.runs.some(
-            (r, idx) => idx > 0 && r.x - (l.runs[idx - 1].x + l.runs[idx - 1].w) > 26
+      const blocks: string[] = [];
+      const isTableRow = (l: ExtractedLine) =>
+        l.runs.length >= 2 &&
+        l.runs.some((r, idx) => idx > 0 && r.x - (l.runs[idx - 1].x + l.runs[idx - 1].w) > 18);
+
+      let idx = 0;
+      while (idx < p.lines.length) {
+        const line = p.lines[idx];
+        if (!isTableRow(line)) {
+          const content = line.runs.map((r) => renderRun(r)).join(' ');
+          blocks.push(
+            `<p style="margin:0 0 4pt 0;text-align:${line.align};line-height:1.35;">${content}</p>`
           );
-          if (hasColumns) {
-            const cells = l.runs
-              .map((r) => `<td style="border:none;padding:2px 8px 2px 0;vertical-align:top;">${renderRun(r)}</td>`)
-              .join('');
-            return `<table style="width:100%;border-collapse:collapse;margin:0 0 3pt 0;"><tr>${cells}</tr></table>`;
+          idx++;
+          continue;
+        }
+
+        // Collect contiguous table rows (allow a single-run row in between if it sits inside the table X span)
+        const tableRows: ExtractedLine[] = [];
+        while (idx < p.lines.length) {
+          const cur = p.lines[idx];
+          if (isTableRow(cur)) {
+            tableRows.push(cur);
+            idx++;
+          } else if (
+            tableRows.length > 0 &&
+            cur.runs.length === 1 &&
+            idx + 1 < p.lines.length &&
+            isTableRow(p.lines[idx + 1]) &&
+            Math.abs(tableRows[tableRows.length - 1].y - cur.y) < 30
+          ) {
+            tableRows.push(cur);
+            idx++;
+          } else {
+            break;
           }
-          const content = l.runs.map(renderRun).join(' ');
-          return `<p style="margin:0 0 4pt 0;text-align:${l.align};line-height:1.35;">${content}</p>`;
-        })
-        .join('\n');
+        }
+
+        // Cluster global column X positions across all rows in this table
+        const allStarts = tableRows
+          .flatMap((r) => r.runs.map((run) => run.x))
+          .sort((a, b) => a - b);
+        const colStarts: number[] = [];
+        for (const sx of allStarts) {
+          if (colStarts.length === 0 || sx - colStarts[colStarts.length - 1] > 24) {
+            colStarts.push(sx);
+          }
+        }
+
+        const tableMinX = colStarts[0] ?? 28;
+        const tableMaxX = Math.max(
+          ...tableRows.flatMap((r) => r.runs.map((run) => run.x + run.w)),
+          tableMinX + 200
+        );
+        const colBounds = colStarts.map((start, cIdx) => {
+          const end = cIdx + 1 < colStarts.length ? colStarts[cIdx + 1] : tableMaxX + 8;
+          return { start, end, width: Math.max(20, end - start) };
+        });
+        const totalTableW = colBounds.reduce((acc, c) => acc + c.width, 0);
+
+        const colgroup = `<colgroup>${colBounds
+          .map((c) => `<col style="width:${((c.width / totalTableW) * 100).toFixed(1)}%;" />`)
+          .join('')}</colgroup>`;
+
+        const rowsHtml = tableRows
+          .map((row) => {
+            const cellRuns = new Map<number, StyledRun[]>();
+            for (const run of row.runs) {
+              // Find closest column start <= run.x + 12
+              let bestCol = 0;
+              let bestDist = Infinity;
+              for (let c = 0; c < colBounds.length; c++) {
+                const dist = Math.abs(run.x - colBounds[c].start);
+                if (dist < bestDist) {
+                  bestDist = dist;
+                  bestCol = c;
+                }
+              }
+              const arr = cellRuns.get(bestCol) ?? [];
+              arr.push(run);
+              cellRuns.set(bestCol, arr);
+            }
+
+            const tds = colBounds
+              .map((col, cIdx) => {
+                const runs = cellRuns.get(cIdx) || [];
+                const runBg = runs.find((r) => r.bgColor)?.bgColor;
+                const sampledBg = runBg || p.sampleCellBg?.(col.start, row.y, col.width, row.maxHeight);
+                const bgStyle = sampledBg ? `background-color:${sampledBg};` : '';
+                const isRightNum =
+                  runs.length === 1 && /^-?[\d,.]+%?$/.test(runs[0].str.trim());
+                const alignStyle = isRightNum ? 'text-align:right;' : '';
+                const inner =
+                  runs.length > 0
+                    ? runs.map((r) => renderRun(r, true)).join(' ')
+                    : `<span style="font-size:${row.maxHeight}pt;">&nbsp;</span>`;
+                return `<td style="border:1px solid #cbd5e1;padding:2pt 4pt;vertical-align:middle;${bgStyle}${alignStyle}">${inner}</td>`;
+              })
+              .join('');
+            return `<tr>${tds}</tr>`;
+          })
+          .join('\n');
+
+        blocks.push(
+          `<table style="width:100%;border-collapse:collapse;table-layout:fixed;margin:4pt 0;">${colgroup}${rowsHtml}</table>`
+        );
+      }
+
       const br = pageIdx > 0 ? '<br clear="all" style="page-break-before:always;" />' : '';
-      return `${br}<div class="pdf-page">${paras}</div>`;
+      return `${br}<div class="pdf-page">${blocks.join('\n')}</div>`;
     })
     .join('\n');
 
